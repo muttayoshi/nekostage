@@ -30,7 +30,7 @@ const STAGES = {
   idol:    { name:'IDOL ARENA', led:{ y:3.5, w:9.8, h:2.95 }, sideH:4.4, sideX:6.0, crowd:'idol',     palette:1, bg:'#0b0810', frontY:-0.05, extra:[{ img:'balloons.png', h:2.0, x:-5.0, z:1.6 }, { img:'balloons.png', h:1.7, x:5.1, z:1.7 }] },
 };
 const SLEEVELESS = ['riku/stage', 'riku/sport'];
-const BAND_ARMS = false;   // band arms off for now (crowd arms stay); set true to bring them back
+const BAND_ARMS = true;    // stubby cartoon arms on the band (set false to hide them)
 
 const SHOTS = [
   { id:'wide',  label:'Wide' },
@@ -103,84 +103,175 @@ function card(path, { w, h, anchor='bottom', alphaTest=0.45, depthWrite=true, fl
 }
 function setCardTex(mesh, path){ mesh.material.map = tex(path); mesh.material.needsUpdate = true; }
 
-// arm: capsule texture drawn per skin colour, origin at the shoulder
-const armTexCache = {};
-function armTex(skin){
-  if (armTexCache[skin]) return armTexCache[skin];
-  const c = document.createElement('canvas'); c.width = 64; c.height = 256;
-  const x = c.getContext('2d');
-  x.lineCap = 'round';
-  x.strokeStyle = '#241726'; x.lineWidth = 34; x.beginPath(); x.moveTo(32, 22); x.lineTo(32, 228); x.stroke();
-  x.strokeStyle = skin; x.lineWidth = 22; x.beginPath(); x.moveTo(32, 22); x.lineTo(32, 228); x.stroke();
-  x.fillStyle = '#241726'; x.beginPath(); x.arc(32, 226, 26, 0, 7); x.fill();
-  x.fillStyle = skin; x.beginPath(); x.arc(32, 226, 19, 0, 7); x.fill();
-  const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding;
-  return armTexCache[skin] = t;
-}
 // ---------------------------------------------------------------- arms
-// Two sprites per arm (upper arm, forearm + hand) from assets/band/arms, bent at the elbow with 2-bone IK.
-const ARM_K = 0.14 / 100;           // world units per pixel of the half-size arm sprites
-const ARM_W = 0.14;                 // tube thickness
-function sleeveTex(col){
-  const key = 'sl' + col; if (armTexCache[key]) return armTexCache[key];
-  const c = document.createElement('canvas'); c.width = 64; c.height = 96;
-  const x = c.getContext('2d');
-  x.fillStyle = '#241726'; x.beginPath(); x.roundRect ? x.roundRect(2, 2, 60, 92, [30, 30, 6, 6]) : x.rect(2, 2, 60, 92); x.fill();
-  x.fillStyle = col; x.beginPath(); x.roundRect ? x.roundRect(8, 8, 48, 80, [24, 24, 3, 3]) : x.rect(8, 8, 48, 80); x.fill();
-  x.fillStyle = 'rgba(0,0,0,0.12)'; x.fillRect(40, 10, 14, 76);
-  const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding;
-  return armTexCache[key] = t;
+// Slim cartoon arms from assets/band/arms (upper_N / lower_N, N = skin tone), bent at the elbow with 2-bone IK.
+// Gripping hands (sticks, mic, pick) are a drawn fist; open hands use the full lower-arm picture.
+// Sleeves are a flat tube in the outfit colour laid over the arm.
+const ARM_K = 0.14 / 100, ARM_W = 0.14;   // crowd arm sprites
+const INKC = '#241726';
+const SLEEVES = {   // outfit -> [type, sleeve colour]   type: long | short | none
+  'riku/camo':['short','#8a8a8a'], 'riku/denim':['short','#2a2a2e'], 'riku/hoodie':['long','#2a2a2e'], 'riku/sport':['none'], 'riku/stage':['none'], 'riku/street':['long','#c0302c'],
+  'kai/aloha':['short','#f08a2c'], 'kai/cozy':['long','#a3a5ab'], 'kai/default':['short','#f2f0ea'], 'kai/leather':['long','#24242a'], 'kai/punk':['short','#2a2a2e'], 'kai/track':['long','#24242a'], 'kai/velvet':['long','#7a1c2c'],
+  'mira/cardigan':['short','#eee1c4'], 'mira/default':['long','#a77bd6'], 'mira/goth':['short','#222226'], 'mira/moon':['short','#222226'], 'mira/overall':['short','#f4f4f4'], 'mira/sporty':['short','#7e3fc0'], 'mira/varsity':['long','#f2f0f6'],
+  'sora/default':['long','#d9a23a'], 'sora/polo':['short','#24304f'], 'sora/suit':['long','#28324f'], 'sora/turtleneck':['long','#efe0c0'], 'sora/tux':['long','#f2f2f2'], 'sora/vest':['long','#b9d4ec'], 'sora/zip_hoodie':['short','#2a2a2e'],
+  'neko/cat_tee':['short','#222226'], 'neko/cheer':['none'], 'neko/default':['long','#f3ead6'], 'neko/idol':['none'], 'neko/rocker':['none'], 'neko/sailor':['long','#f6f6f6'], 'neko/yukata':['long','#f08a2c'],
+};
+const ARM = { L1:0.2, L2:0.18, w:0.15, ink:0.018, hand:0.27 };
+const linC = c => new THREE.Color(c).convertSRGBToLinear();
+const flat = c => new THREE.MeshBasicMaterial({ color:linC(c), side:THREE.DoubleSide });
+function capsule(len, w){
+  const r = w / 2, s = new THREE.Shape();
+  s.absarc(0, 0, r, 0, Math.PI, false); s.lineTo(-r, -len); s.absarc(0, -len, r, Math.PI, Math.PI * 2, false); s.lineTo(r, 0);
+  return new THREE.ShapeGeometry(s, 10);
 }
-function makeArm(skin, side, sleeve, s = 1.3){
-  const g = new THREE.Group();
-  const mk = (p, h) => { const m = card(p, { h, anchor:'top', flip: side < 0 }); g.add(m); return m; };
-  const up = mk(`band/arms/upper_${skin}.png`, 252 * ARM_K * s);
-  const lo = mk(`band/arms/lower_${skin}.png`, 354 * ARM_K * s);
-  lo.position.z = 0.004;
-  let sl = null;
-  if (sleeve){
-    const sg = new THREE.PlaneGeometry(1, 1); sg.translate(0, -0.5, 0);
-    sl = new THREE.Mesh(sg, new THREE.MeshBasicMaterial({ map:sleeveTex(sleeve), transparent:true, alphaTest:0.4, side:THREE.DoubleSide }));
-    sl.scale.set(ARM_W * s * 1.25, 252 * ARM_K * s * 0.5, 1); sl.position.z = 0.008; g.add(sl);
+// a closed fist seen from the front, drawn once per skin colour
+const fistCache = {};
+function fistTex(skin){
+  if (fistCache[skin]) return fistCache[skin];
+  const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d');
+  x.lineJoin = 'round'; x.lineWidth = 8; x.strokeStyle = INKC; x.fillStyle = skin;
+  x.beginPath(); x.ellipse(64, 64, 46, 40, 0, 0, Math.PI * 2); x.fill(); x.stroke();
+  x.lineWidth = 6; x.beginPath(); x.ellipse(34, 80, 17, 13, -0.5, 0, Math.PI * 2); x.fill(); x.stroke();   // thumb
+  x.lineWidth = 4.5; for (const kx of [58, 76, 93]){ x.beginPath(); x.moveTo(kx, 36); x.lineTo(kx - 2, 60); x.stroke(); }
+  const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; return fistCache[skin] = t;
+}
+// a fist holding a drumstick that runs straight up through it (up = toward the stick tip):
+// fingers curl across the stick, knuckles on the right, the thumb lies over the stick at the top
+const gripCache = {};
+function gripTex(skin){
+  if (gripCache[skin]) return gripCache[skin];
+  const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d');
+  x.lineJoin = x.lineCap = 'round'; x.strokeStyle = INKC; x.fillStyle = skin;
+  const rr = (x0, y0, w, h, r) => { x.beginPath(); x.moveTo(x0 + r, y0); x.arcTo(x0 + w, y0, x0 + w, y0 + h, r); x.arcTo(x0 + w, y0 + h, x0, y0 + h, r); x.arcTo(x0, y0 + h, x0, y0, r); x.arcTo(x0, y0, x0 + w, y0, r); x.closePath(); };
+  // curled fingers: four stacked rounded bars, knuckle ends on the right
+  for (let i = 3; i >= 0; i--){ rr(38, 40 + i * 15, 62, 19, 9); x.lineWidth = 6; x.fill(); x.stroke(); }
+  // back of the hand / palm block on the left, behind the thumb
+  rr(30, 38, 34, 62, 14); x.lineWidth = 6; x.fill(); x.stroke();
+  // thumb over the stick, pointing toward the tip
+  x.beginPath(); x.ellipse(56, 38, 13, 21, 0.35, 0, Math.PI * 2); x.lineWidth = 6; x.fill(); x.stroke();
+  const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; return gripCache[skin] = t;
+}
+// fretting hand seen from the audience: palm under the neck, four fingers curling up across the fretboard
+const FRET_PALM_Y = 122;   // palm centre in the 128x160 picture; the hand's pivot sits there
+const fretCache = {};
+function fretTex(skin){
+  if (fretCache[skin]) return fretCache[skin];
+  const c = document.createElement('canvas'); c.width = 128; c.height = 160; const x = c.getContext('2d');
+  x.lineJoin = x.lineCap = 'round'; x.strokeStyle = INKC; x.fillStyle = skin;
+  const finger = (bx, tx, ty, w) => {   // a capsule from the palm (bx, 118) to the tip (tx, ty)
+    const a = Math.atan2(ty - 118, tx - bx), nx = Math.sin(a) * w / 2, ny = -Math.cos(a) * w / 2;
+    x.beginPath(); x.moveTo(bx + nx, 118 + ny); x.lineTo(tx + nx, ty + ny);
+    x.arc(tx, ty, w / 2, a - Math.PI / 2, a + Math.PI / 2, true); x.lineTo(bx - nx, 118 - ny); x.closePath();
+    x.lineWidth = 6; x.fill(); x.stroke();
+    x.lineWidth = 3; x.beginPath(); x.moveTo(tx - nx * 0.7 + (bx - tx) * 0.22, ty - ny * 0.7 + (118 - ty) * 0.22); x.lineTo(tx + nx * 0.7 + (bx - tx) * 0.22, ty + ny * 0.7 + (118 - ty) * 0.22); x.stroke();   // knuckle crease
+  };
+  finger(34, 30, 50, 19); finger(54, 52, 36, 20); finger(74, 74, 38, 20); finger(94, 98, 52, 18);
+  x.lineWidth = 7; x.beginPath(); x.ellipse(64, FRET_PALM_Y, 38, 23, 0, 0, Math.PI * 2); x.fill(); x.stroke();
+  const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; return fretCache[skin] = t;
+}
+function thumbTex(skin){
+  const k = 'thumb' + skin; if (fretCache[k]) return fretCache[k];
+  const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d');
+  x.strokeStyle = INKC; x.fillStyle = skin; x.lineWidth = 6; x.beginPath(); x.ellipse(32, 34, 17, 23, 0, 0, Math.PI * 2); x.fill(); x.stroke();
+  const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; return fretCache[k] = t;
+}
+// a plane showing rows f0..f1 (0 = top) of a picture, hanging down from its top edge
+function cropCard(path, w, h, f0, f1){
+  const g = new THREE.PlaneGeometry(1, 1); g.translate(0, -0.5, 0);
+  const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - (f0 + (1 - uv.getY(i)) * (f1 - f0)));
+  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map:tex(path), transparent:true, alphaTest:0.45, side:THREE.DoubleSide }));
+  m.scale.set(w, h, 1); return m;
+}
+const SKIN_HEX = { 1:'#fde2cf', 2:'#f3c49c', 3:'#efc59c', 4:'#d9a06a', 5:'#c68654', 6:'#8f5a36' };
+// Arm = upper segment (shoulder..elbow) + forearm (elbow..wrist), each stretched to the length it needs
+// (a forearm pointing at the camera looks shorter, like in a drawing), and a hand that keeps its size.
+function makeArm(m, side){
+  const [type, col] = SLEEVES[m.id + '/' + m.outfit] || ['long', '#888888'];
+  // RIKU (drums) has his own arm look tuned to the reference; the others keep the earlier look
+  const big = m.inst === 'drums';
+  const g = new THREE.Group(), N = m.skinIdx, A = `band/arms/`, w = big ? ARM.w : 0.1, HS = big ? ARM.hand : 0.15;
+  const up = new THREE.Group(), lo = new THREE.Group(), hand = new THREE.Group(); g.add(up, lo, hand);
+  // unit-length segments (scaled along y each frame); the skin pictures keep their round ends
+  let upS, loS;
+  if (big){
+    // RIKU: drawn arms instead of picture pieces: one skin tube with an ink edge, the forearm narrowing to the wrist;
+    // the round elbow disc below joins the two into one smooth bent arm
+    const skinC = SKIN_HEX[N] || m.skin;
+    const tube = (wt, wb) => { const q = new THREE.Shape(); q.moveTo(-wt / 2, 0); q.lineTo(wt / 2, 0); q.lineTo(wb / 2, -1); q.lineTo(-wb / 2, -1); q.lineTo(-wt / 2, 0); return new THREE.ShapeGeometry(q); };
+    const pair = (G, wt, wb, z) => { const o = new THREE.Mesh(tube(wt + ARM.ink * 2, wb + ARM.ink * 2), flat(INKC)), f = new THREE.Mesh(tube(wt, wb), flat(skinC)); o.position.z = z; f.position.z = z + 0.0006; G.add(o, f); return f; };
+    upS = pair(up, w, w * 0.94, 0); loS = pair(lo, w * 0.94, w * 0.74, 0.002);
+  } else {
+    upS = cropCard(A + `upper_${N}.png`, w * 1.1, 1, 0.08, 0.92); up.add(upS);
+    loS = cropCard(A + `lower_${N}.png`, w * 1.05, 1, 0.04, 0.62); loS.position.z = 0.002; lo.add(loS);
   }
-  g.userData = { up, lo, sl, side, s, L1: (252 * ARM_K - ARM_W * 0.6) * s, L2: 354 * ARM_K * 0.78 * s };
+  if (type !== 'none'){
+    // sleeve on the upper arm: a tube that flares a little toward its opening
+    const len = type === 'short' ? 0.55 : 1, sh = (ww, l) => { const q = new THREE.Shape(); q.moveTo(-ww * 0.45, 0); q.lineTo(ww * 0.45, 0); q.lineTo(ww * 0.55, -l); q.lineTo(-ww * 0.55, -l); q.lineTo(-ww * 0.45, 0); return new THREE.ShapeGeometry(q); };
+    const sw = big ? 1.18 : 1.35; const o = new THREE.Mesh(sh(w * sw + ARM.ink * 2, len + 0.02), flat(INKC)), f = new THREE.Mesh(sh(w * sw, len), flat(col));
+    o.position.z = 0.001; f.position.z = 0.0015; up.add(o, f); }
+  if (type === 'long'){ const o = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).translate(0, -0.5, 0), flat(INKC)), f = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).translate(0, -0.5, 0), flat(col));
+    const lw = big ? 1.1 : 1.2; o.scale.set(w * lw + ARM.ink * 2, 0.86, 1); f.scale.set(w * lw, 0.84, 1); o.position.z = 0.003; f.position.z = 0.0035; lo.add(o, f); }
+  // shoulder cap: round end of the sleeve (or skin) so the joint with the body is clean
+  const capC = type === 'none' ? (SKIN_HEX[N] || m.skin) : col;
+  const cap = new THREE.Group(); const cr = big || type === 'none' ? 0.5 : 0.66; const co = new THREE.Mesh(new THREE.CircleGeometry(w * cr + ARM.ink, 20), flat(INKC)), cf = new THREE.Mesh(new THREE.CircleGeometry(w * cr, 20), flat(capC));
+  // RIKU: the drawn arm tube is cut flat at the top; the cap rounds it into a shoulder (it sits behind the shirt with the arm)
+  co.position.z = 0.0005; cf.position.z = 0.0018; cap.add(co, cf); g.add(cap);
+  // elbow joint: ink disc below the segments, fill disc above them, so the bend reads as one smooth arm
+  const elC = type === 'long' ? col : (SKIN_HEX[N] || m.skin);
+  // RIKU: the fill disc is exactly as wide as the arm, so the bend has no ring around it
+  const elR = big ? (type === 'long' ? 0.58 : 0.485) : (type === 'long' ? 0.58 : 0.44);
+  const el = new THREE.Group(); const eo = new THREE.Mesh(new THREE.CircleGeometry(w * 0.5 + ARM.ink * (big ? 1 : 0.8), 24), flat(INKC)), ef = new THREE.Mesh(new THREE.CircleGeometry(w * elR, 24), flat(elC));
+  eo.position.z = -0.001; ef.position.z = 0.0045; el.add(eo, ef); g.add(el);
+  // RIKU's fist grips the stick: the picture's up axis is turned along the stick each frame (see the drum pose)
+  const FS = big ? 0.2 : HS;
+  const fist = new THREE.Mesh(new THREE.PlaneGeometry(FS, FS), new THREE.MeshBasicMaterial({ map:(big ? gripTex : fistTex)(SKIN_HEX[N] || m.skin), transparent:true, alphaTest:0.4, side:THREE.DoubleSide }));
+  if (big && side < 0) fist.scale.x = -1;   // knuckles on the outer side for both hands
+  const open = cropCard(A + `lower_${N}.png`, HS * 0.95, HS * 1.25, 0.6, 1); open.position.y = HS * 0.12;
+  if (side > 0){ upS.scale.x *= -1; loS.scale.x *= -1; open.scale.x *= -1; }
+  fist.position.z = open.position.z = 0.006; hand.add(fist, open);
+  // fretting hand (guitar / bass): pivot at the palm, fingers point along local +y; the thumb tip sits behind the neck
+  const skinC = SKIN_HEX[N] || m.skin, fh = HS * 1.25, px = fh / 160;
+  const fret = new THREE.Group(); fret.visible = false; hand.add(fret);
+  const fpl = new THREE.Mesh(new THREE.PlaneGeometry(HS, fh), new THREE.MeshBasicMaterial({ map:fretTex(skinC), transparent:true, alphaTest:0.4, side:THREE.DoubleSide }));
+  // the arm itself is placed behind the instrument; only this hand plane comes forward over the neck
+  fpl.position.set(0, (FRET_PALM_Y - 80) * px, 0.06); fret.add(fpl);
+  const thumb = new THREE.Mesh(new THREE.PlaneGeometry(0.045, 0.045), new THREE.MeshBasicMaterial({ map:thumbTex(skinC), transparent:true, alphaTest:0.4, side:THREE.DoubleSide }));
+  thumb.position.set(-0.012, 0.1, 0); fret.add(thumb);
+  g.userData = { up, lo, hand, cap, el, fist, open, fret, side, mid:m.id, big };
   return g;
 }
-// shoulder (x1,y1) to hand target (x2,y2), elbow bowing outward
-function aimArm(arm, x1, y1, x2, y2, z){
-  const { up, lo, sl, side, s, L1, L2 } = arm.userData;
-  arm.visible = BAND_ARMS;
-  let dx = x2 - x1, dy = y2 - y1, d = Math.hypot(dx, dy);
-  const dd = Math.min(Math.max(d, 0.05), L1 + L2 - 0.002);
-  const base = Math.atan2(dy, dx);
-  const A = Math.acos(Math.min(1, Math.max(-1, (L1 * L1 + dd * dd - L2 * L2) / (2 * L1 * dd))));
-  // pick which way the elbow bends once, then keep it, so the arm never flips between frames
-  if (arm.userData.bend === undefined){
-    let best = null;
-    for (const s of [1, -1]){
-      const eyy = y1 + L1 * Math.sin(base + s * A), exx = x1 + L1 * Math.cos(base + s * A);
-      const score = -eyy + (exx - x1) * side * 0.35;   // elbows hang down, a little outward
-      if (!best || score > best.score) best = { s, score };
-    }
-    arm.userData.bend = best.s;
-  }
-  const bs = arm.userData.bend;
-  const ex = x1 + L1 * Math.cos(base + bs * A), ey = y1 + L1 * Math.sin(base + bs * A);
+// place an arm: shoulder (sx,sy) -> elbow (ex,ey) -> wrist (hx,hy); grip = closed fist, otherwise open hand
+// POSE: hand-made adjustments from the pose editor, per member and arm: { e:[dx,dy] elbow, h:[dx,dy] hand }
+const POSE = {};
+function poseArm(arm, sx, sy, ex, ey, hx, hy, z, grip = true){
+  const U = arm.userData; arm.visible = BAND_ARMS;
+  const P = POSE[U.mid] && POSE[U.mid][U.side < 0 ? 'L' : 'R'];
+  if (P){ if (P.e){ ex += P.e[0]; ey += P.e[1]; } if (P.h){ hx += P.h[0]; hy += P.h[1]; } }
   const rot = (vx, vy) => Math.atan2(vx, -vy);
-  const r1 = rot(ex - x1, ey - y1), r2 = rot(x2 - ex, y2 - ey);
-  const lift = ARM_W * 0.3 * s;
-  up.position.set(x1 - Math.sin(r1) * lift, y1 + Math.cos(r1) * lift, 0); up.rotation.z = r1;
-  lo.position.set(ex - Math.sin(r2) * lift, ey + Math.cos(r2) * lift, 0.004); lo.rotation.z = r2;
-  if (sl){ sl.position.set(up.position.x, up.position.y, 0.008); sl.rotation.z = r1; }
-  arm.position.z = z;
-  arm.userData.hand = [ex + Math.sin(r2) * L2, ey - Math.cos(r2) * L2, r2];
-  arm.userData.target = [x2, y2, d];
-  if (S.debug){
-    for (const [k, col, p] of [['dbT', '#ff0000', [x2, y2]], ['dbH', '#00ff00', arm.userData.hand], ['dbE', '#0000ff', [ex, ey]]]){
-      if (!arm.userData[k]){ const mm = new THREE.Mesh(new THREE.PlaneGeometry(0.05, 0.05), new THREE.MeshBasicMaterial({ color:col, depthTest:false })); mm.renderOrder = 99; arm.parent.add(mm); arm.userData[k] = mm; }
-      arm.userData[k].position.set(p[0], p[1], 0.3);
-    }
-  }
+  // arms never stretch: segments are capped at their real length (they may only look shorter, pointing at the camera)
+  let l1 = Math.hypot(ex - sx, ey - sy); if (U.big && l1 > ARM.L1 * 1.05){ const k = ARM.L1 * 1.05 / l1; ex = sx + (ex - sx) * k; ey = sy + (ey - sy) * k; l1 = ARM.L1 * 1.05; }
+  let l2 = Math.hypot(hx - ex, hy - ey); if (U.big && l2 > ARM.L2 * 1.08){ const k = ARM.L2 * 1.08 / l2; hx = ex + (hx - ex) * k; hy = ey + (hy - ey) * k; l2 = ARM.L2 * 1.08; }
+  l1 = Math.max(0.05, l1); l2 = Math.max(0.04, l2);
+  // depth: the shoulder sits on the body, the hand at the instrument, the elbow in between,
+  // so from a low or side camera the arm still grows out of the shoulder instead of floating in front of it
+  // RIKU (tank top): shoulder and elbow sit just behind the shirt (body z 0.02), so the armhole edge covers the top of the arm
+  const zs = U.big ? -0.01 : 0.05, zh = z, ze = U.big ? 0.005 : zs + (zh - zs) * 0.55;
+  // turn in the picture plane first, then tilt toward the camera (never flips, even pointing straight up)
+  const seg = (G, ax, ay, az, bx, by, bz) => { const l = Math.hypot(bx - ax, by - ay), dz = bz - az;
+    G.position.set(ax, ay, az); G.rotation.set(-Math.atan2(dz, Math.max(1e-4, l)), 0, rot(bx - ax, by - ay), 'ZYX'); G.scale.y = Math.max(0.04, Math.hypot(l, dz)); };
+  seg(U.up, sx, sy, zs, ex, ey, ze);
+  seg(U.lo, ex, ey, ze, hx, hy, zh);
+  U.cap.position.set(sx, sy, zs); U.el.position.set(ex, ey, ze);
+  U.hand.position.set(hx, hy, zh); U.hand.rotation.set(0, 0, rot(hx - ex, hy - ey) * (grip ? 0.3 : 1));
+  U.fist.visible = grip; U.open.visible = !grip; if (U.fret) U.fret.visible = false;
+  arm.position.z = 0;
+  U.handXY = [hx, hy];
+}
+// old call style (shoulder -> hand): the elbow hangs at the side of the body, below the shoulder
+function aimArm(arm, x1, y1, x2, y2, z, grip = true){
+  const sd = arm.userData.side;
+  const ex = x1 + sd * 0.05, ey = Math.min(y1 - ARM.L1 * 0.85, (y1 + y2) / 2 + 0.06);
+  poseArm(arm, x1, y1, ex, ey, x2, y2, z, grip);
 }
 // a drumstick held in the hand
 function makeStick(){
@@ -233,6 +324,40 @@ function buildStage(name = S.stage || 'festival'){
 }
 buildStage();
 
+// a 3D stage microphone (round mesh head, ring, tapered handle), flat cartoon colours with an ink outline.
+// The group's pivot is the centre of the head; the handle runs down its -Y axis.
+const MIC_LOOK = { classic:{ h:'#2a2a2e', g:'#c9ccd4', r:0.055 }, vintage:{ h:'#d8dbe2', g:'#eef0f5', r:0.068 },
+                   wireless:{ h:'#1b1b1f', g:'#3c3c44', r:0.055 }, sparkle:{ h:'#ff8ccf', g:'#ffd1ec', r:0.058 } };
+function grilleTex(col){
+  const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d');
+  x.fillStyle = col; x.fillRect(0, 0, 128, 128); x.strokeStyle = 'rgba(36,23,38,0.45)'; x.lineWidth = 2;
+  for (let i = -128; i < 256; i += 12){ x.beginPath(); x.moveTo(i, 0); x.lineTo(i + 128, 128); x.stroke(); x.beginPath(); x.moveTo(i + 128, 0); x.lineTo(i, 128); x.stroke(); }
+  const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(2, 1); return t;
+}
+// 3D mic stand: heavy round base, pole and a clip at the top; pole height is set every frame
+function makeStand3D(){
+  const g = new THREE.Group(), col = new THREE.MeshBasicMaterial({ color:linC('#2a2a30') }), ink = new THREE.MeshBasicMaterial({ color:linC(INKC), side:THREE.BackSide });
+  const withInk = (geo, sx, sy, sz) => { const m = new THREE.Mesh(geo, col), o = new THREE.Mesh(geo, ink); o.scale.set(sx, sy, sz); m.add(o); return m; };
+  const base = withInk(new THREE.CylinderGeometry(0.13, 0.15, 0.035, 28), 1.08, 1.4, 1.08); base.position.y = 0.018; g.add(base);
+  const pole = withInk(new THREE.CylinderGeometry(0.015, 0.015, 1, 12), 1.9, 1.0, 1.9); g.add(pole);
+  const clip = withInk(new THREE.CylinderGeometry(0.03, 0.026, 0.07, 14), 1.35, 1.15, 1.35); g.add(clip);
+  g.userData = { pole, clip };
+  return g;
+}
+function makeMic3D(style){
+  const L = MIC_LOOK[style] || MIC_LOOK.classic, g = new THREE.Group(), ink = new THREE.MeshBasicMaterial({ color:linC(INKC), side:THREE.BackSide });
+  const add = (geo, mat, y, out = 0.008) => { const m = new THREE.Mesh(geo, mat); m.position.y = y; g.add(m);
+    const o = new THREE.Mesh(geo, ink); o.position.y = y; o.scale.setScalar(1 + out / 0.05); g.add(o); return m; };
+  add(new THREE.SphereGeometry(L.r, 24, 16), new THREE.MeshBasicMaterial({ map:grilleTex(L.g) }), 0);
+  add(new THREE.CylinderGeometry(L.r * 0.82, L.r * 0.7, 0.03, 20), new THREE.MeshBasicMaterial({ color:linC('#1b1b1f') }), -L.r * 0.95);
+  const hdl = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.018, 0.22, 16), new THREE.MeshBasicMaterial({ color:linC(L.h) })); hdl.position.y = -L.r - 0.12; g.add(hdl);
+  const ho = new THREE.Mesh(hdl.geometry, ink); ho.position.copy(hdl.position); ho.scale.set(1.35, 1.04, 1.35); g.add(ho);
+  if (style === 'sparkle') for (let i = 0; i < 6; i++){ const s = new THREE.Mesh(new THREE.CircleGeometry(0.008, 6), new THREE.MeshBasicMaterial({ color:'#ffffff', side:THREE.DoubleSide }));
+    s.position.set(Math.cos(i) * 0.027, -0.1 - i * 0.025, Math.sin(i) * 0.027); g.add(s); }
+  g.userData = { size:{ w:L.r * 2, h:0.34 }, len:L.r + 0.23 };
+  return g;
+}
+
 // ---------------------------------------------------------------- band rigs
 const rigs = {};
 function buildMember(m){
@@ -244,13 +369,8 @@ function buildMember(m){
   r.body  = card(base + 'body.png',  { w:0.95 }); r.body.position.z = 0.02;
   r.head  = card(faceBase(m) + 'head_normal.png', { w:0.92 }); r.head.position.z = 0.05;
   EXPR.forEach(e => tex(faceBase(m) + `head_${e}.png`));  // preload
-  const sleeveless = SLEEVELESS.includes(m.id + '/' + m.outfit);
-  r.armL = makeArm(m.skinIdx, -1, null); r.armR = makeArm(m.skinIdx, 1, null);
+  r.armL = makeArm(m, -1); r.armR = makeArm(m, 1);
   g.add(r.shoes, r.legs, r.body, r.head, r.armL, r.armR);
-  if (!sleeveless) outfitColor(base + 'body.png', col => {
-    for (const side of ['armL', 'armR']){ const old = r[side]; const nw = makeArm(m.skinIdx, side === 'armL' ? -1 : 1, col);
-      g.remove(old); g.add(nw); r[side] = nw; }
-  });
   r.inst = new THREE.Group(); r.inst.position.z = 0.07; g.add(r.inst);
   const I = 'instruments/', st = m.style;
   r.seat = 0;
@@ -262,8 +382,8 @@ function buildMember(m){
     r.axeTurn = st === 'keytar' ? 0 : Math.PI;
     r.inst.add(r.axe);
   } else if (m.inst === 'mic'){
-    r.stand = card(I+'mic/stand_straight.png', { h:1.55 }); r.stand.position.set(0.0, 0, 0.12);
-    r.mic = card(`${I}mic/mic_${st}.png`, { h:0.34, anchor:'center' });
+    r.stand = makeStand3D();
+    r.mic = makeMic3D(isC(st) ? 'classic' : st);   // 3D so it keeps pointing at her mouth from any camera
     r.inst.add(r.stand, r.mic);
   } else if (st === 'grand_piano'){
     // SORA sits at the piano: the piano stands in front of him, he is lowered onto the bench
@@ -295,7 +415,7 @@ function buildMember(m){
     put('kick',  { w:1.35 },  0.0, 0, 0.2);
     put('tom1',  { w:0.5 }, -0.3, 1.2, 0.25);
     put('tom2',  { w:0.55 },  0.33, 1.2, 0.25);
-    r.inst.position.set(0, 0, 0.4);
+    r.inst.position.set(0, -0.2, 0.16);   // kit close to the body so hands don't float forward from low cameras   // kit sits lower so the toms are at belly height and his arms show (like the reference)
   }
   scene.add(g);
   return r;
@@ -510,11 +630,13 @@ function shotPose(shot, targetId, t){
   switch (shot){
     case 'wide':  return { pos:[0, 3.0, 11.5], look:[0, 1.3, -0.5], fov:40 };
     case 'crowd': return { pos:[1.6, 0.25, 8.8], look:[0, 1.9, -1], fov:44 };
-    case 'orbit': { const a = t * 0.12; return { pos:[Math.sin(a) * 9, 3.4, 2 + Math.cos(a) * 9], look:[0, 1.2, -0.8], fov:40 }; }
+    // swings back and forth across the front of the stage (about ±52°); a full circle would end up behind
+    // the backdrop, where there is only its grey back and an empty backstage
+    case 'orbit': { const a = Math.sin(t * 0.12) * 0.9; return { pos:[Math.sin(a) * 9, 3.4, 2 + Math.cos(a) * 9], look:[0, 1.2, -0.8], fov:40 }; }
     case 'med':   return { pos:[p.x * 0.85, headY - 0.1, p.z + 4.3], look:[p.x, headY - 0.55, p.z], fov:36 };
     case 'mcu':   return { pos:[p.x * 0.9, headY + 0.05, p.z + 2.7], look:[p.x, headY - 0.3, p.z], fov:34 };
     case 'cu':    return { pos:[p.x, headY + 0.05, p.z + 1.55], look:[p.x, headY - 0.05, p.z], fov:32 };
-    case 'low':   return { pos:[p.x + 0.7, p.y + 0.35, p.z + 2.6], look:[p.x, headY - 0.2, p.z], fov:42 };
+    case 'low':   return { pos:[p.x + 0.6, p.y + 0.75, Math.min(p.z + 1.95, 2.1)], look:[p.x, headY - 0.3, p.z], fov:50 };   // stays in front of the floor monitors
   }
 }
 const camState = { pos:new THREE.Vector3(0, 3, 11.5), look:new THREE.Vector3(0, 1.3, 0), fov:40, key:'' };
@@ -567,7 +689,8 @@ function animateBand(t, dt, ev){
     r.headY = r.head.position.y + H.h * 0.5;
     const nod = on ? Math.sin(t * Math.PI * 2 * S.bpm / 120) * 0.05 : 0;
     r.head.rotation.z = nod * (m.id === 'riku' ? 1.6 : 1);
-    const shY = bodyTop - 0.2, shX = B.w * 0.36;
+    // RIKU: shoulder inside the armhole of the tank top, so the round top of the arm is hidden behind the shirt
+    const shY = bodyTop - (m.inst === 'drums' ? 0.2 : 0.18), shX = B.w * (m.inst === 'drums' ? 0.3 : 0.31);   // top of the arm meets the top of the shoulder
     let act = 0;
 
     if (r.axe){
@@ -578,26 +701,64 @@ function animateBand(t, dt, ev){
       const cx = 0.1, cy = bodyY + B.h * (m.inst === 'bass' ? 0.42 : 0.36);   // both sit up at the belly, away from the legs
       r.inst.position.set(cx, cy, 0.07);
       r.axe.rotation.z = r.axeTurn + tilt + strum * 0.01 + (beat.strum[m.inst] || 0) * 0.04;
-      const along = f => [cx + Math.cos(tilt) * f * len, cy + Math.sin(tilt) * f * len];
-      const pick = along(-0.1), fret = along(0.4);   // fretting hand holds still
-      const strokeY = on ? Math.sin(t * Math.PI * 2 * S.bpm / 60 * 2) * 0.05 : 0;
-      aimArm(r.armL, -shX, shY, pick[0] + 0.02, pick[1] + 0.03 + strokeY, 0.1);      // picking arm drapes over the body
-      aimArm(r.armR, shX, shY, fret[0] - 0.04, fret[1] - 0.13, 0.1);  // wrist under the neck, fingers come up over it                     // fretting hand wraps under the neck
+      // f runs along the strings (+ toward the headstock), p across them (+ up-left, away from the floor)
+      const along = (f, p = 0) => [cx + Math.cos(tilt) * f * len - Math.sin(tilt) * p, cy + Math.sin(tilt) * f * len + Math.cos(tilt) * p];
+      const isBass = m.inst === 'bass', axe = isBass || m.inst === 'guitar';
+      // picking hand: on the string line over the pickups (the image centre is still on the fretboard),
+      // the stroke swings across the strings, not straight up and down
+      const stroke = on ? Math.sin(t * Math.PI * 2 * S.bpm / 60 * 2) * (isBass ? 0.03 : 0.045) : 0;
+      const pick = along(isBass ? -0.35 : axe ? -0.24 : -0.08, stroke);
+      // fretting hand: slides between chord / note positions on the beat, presses down, small vibrato
+      let fretF = axe ? 0.25 : 0.3, fretP = -0.01;
+      if (on && axe){
+        const FR = isBass ? [0.26, 0.26, 0.18, 0.22, 0.12, 0.12, 0.2, 0.26] : [0.27, 0.27, 0.2, 0.14, 0.22, 0.22, 0.17, 0.24];
+        const b = t * S.bpm / 60 / (isBass ? 1 : 2), seg = Math.floor(b), u = b - seg;   // bass moves every beat, guitar every 2 beats
+        const at = i => FR[((i % FR.length) + FR.length) % FR.length];
+        const k = Math.min(1, u / 0.22), e = k * k * (3 - 2 * k);                       // quick slide at the start of each step
+        fretF = at(seg - 1) + (at(seg) - at(seg - 1)) * e + Math.sin(t * 22) * 0.004;
+        fretP = -0.01 + (1 - e) * 0.025 - (beat.strum[m.inst] || 0) * 0.008;           // lifts while sliding, presses on the hit
+      }
+      // the arm ends at the palm, under the neck; only the fingers reach over the fretboard
+      const fret = along(fretF, fretP - (axe ? 0.056 : 0));
+      aimArm(r.armL, -shX, shY, pick[0], pick[1], 0.1);   // picking hand over the strings
+      // fretting arm: elbow hangs low by the side so the forearm comes up to the neck from below, never across it
+      // the whole arm sits behind the instrument (z 0.04 < 0.07); the hand plane is pushed forward over the neck
+      if (axe) poseArm(r.armR, shX, shY, shX + 0.05, Math.min(shY - ARM.L1 * 0.95, fret[1] - 0.1), fret[0], fret[1], 0.04);
+      else aimArm(r.armR, shX, shY, fret[0], fret[1], 0.1);    // fretting hand on the neck
+      if (axe){ const U = r.armR.userData; U.fist.visible = U.open.visible = false; U.fret.visible = true; U.hand.rotation.z = tilt; }
       act = on ? 0.5 + beat.strum[m.inst] * 0.5 : 0;
     } else if (m.inst === 'mic'){
       // mic stays in the stand clip, its head just under her mouth; the stand is resized to reach it
       r.inst.position.set(0, 0, 0.07);
       const mouthY = r.head.position.y + H.h * 0.26;
-      const micH = r.mic.userData.size.h, micY = mouthY - 0.06 - micH / 2;
-      r.mic.position.set(0, micY, 0.2); r.mic.rotation.z = 0;
-      const ss = r.stand.userData.size, sh = micY - micH * 0.25;
-      r.stand.visible = true; r.stand.scale.set(ss.w * sh / ss.h, sh, 1); r.stand.position.set(0, 0, 0.16);
-      const reach = r.armL.userData.L1 + r.armL.userData.L2;
-      const wave = on ? Math.sin(t * 5) * 0.2 : 0;
-      if (beat.vox > 0.3) aimArm(r.armR, shX, shY, 0.03, micY - micH * 0.15, 0.36);        // hand on the mic, in front of it
-      else aimArm(r.armR, shX, shY, shX + 0.1, shY - reach * 0.97, 0.06);
-      if (beat.vox > 0.7) aimArm(r.armL, -shX, shY, -shX - 0.4, shY + 0.5 + wave, 0.06); // arm up when belting
-      else aimArm(r.armL, -shX, shY, -shX - 0.1, shY - reach * 0.97, 0.06);
+      // mic head just in front of her mouth, tilted back toward it; the stand meets the bottom of the handle
+      const micH = r.mic.userData.size.h, tilt = -0.6, ax = [Math.cos(tilt), Math.sin(tilt)];   // axis (y, z) in the inst group
+      const hy = mouthY - 0.05, hz = 0.12;
+      r.mic.position.set(0, hy, hz); r.mic.rotation.set(tilt, 0, 0);
+      const ml = r.mic.userData.len, by = hy - ax[0] * ml, bz = hz - ax[1] * ml;      // bottom of the handle
+      const micY = hy - ax[0] * 0.2, gripZ = hz - ax[1] * 0.2 + 0.07;                 // where the hand holds it (member coords)
+      const SU = r.stand.userData; r.stand.position.set(0, 0, bz);
+      SU.pole.scale.y = by - 0.02; SU.pole.position.y = (by - 0.02) / 2;
+      SU.clip.position.set(0, by, 0); SU.clip.rotation.set(tilt, 0, 0);
+      const reach = ARM.L1 + ARM.L2 + 0.05;
+      const wave = on ? Math.sin(t * Math.PI * 2 * S.bpm / 120) * 0.06 : 0;
+      // the mic stays in its stand: her hands hold the stand pole just under the clip, not the mic
+      const poleY = by - 0.1, poleZ = bz + 0.05;
+      // poses blend smoothly instead of snapping every frame with the vocal level:
+      // hold = one hand on the stand, raise = the other hand comes up open on loud lines
+      const nk = r.nk = r.nk || { hold:0, raise:0 };
+      const holdT = on || beat.vox > 0.2 ? 1 : 0, raiseT = beat.vox > 0.8 ? 1 : 0;
+      nk.hold += (holdT - nk.hold) * Math.min(1, dt * 6);
+      nk.raise += (raiseT - nk.raise) * Math.min(1, dt * (raiseT > nk.raise ? 7 : 2.5));
+      const mix = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k];
+      const hangY = shY - reach * 0.95, elY = shY - ARM.L1 * 0.95, sway = on ? wave * 0.25 : 0;
+      // right hand: grips the pole under the clip; the elbow stays out by her side, lower than the hand,
+      // so the forearm rises toward the stand instead of lying flat across her chest
+      const rH = mix([shX + 0.06, hangY], [0.04, poleY], nk.hold), rE = mix([shX + 0.05, elY], [shX + 0.03, Math.min(shY - 0.24, poleY - 0.22)], nk.hold);
+      poseArm(r.armR, shX, shY, rE[0], rE[1], rH[0], rH[1], 0.06 + (poleZ - 0.06) * nk.hold, nk.hold > 0.5);
+      // left hand: relaxed by her side (a little sway with the beat), up and open to the side on loud lines
+      const lH = mix([-shX - 0.06 + sway, hangY], [-shX - 0.2, shY + 0.02 + wave], nk.raise), lE = mix([-shX - 0.05, elY], [-shX - 0.15, shY - 0.17], nk.raise);
+      poseArm(r.armL, -shX, shY, lE[0], lE[1], lH[0], lH[1], 0.06 + 0.24 * nk.raise, false);
       act = beat.vox;
       // singer expression follows vocal level
       if (r.exprT <= 0){
@@ -608,12 +769,16 @@ function animateBand(t, dt, ev){
       }
     } else if (r.piano){
       r.inst.position.set(0, 0, 0.07);
-      act = on ? 0.4 + Math.abs(Math.sin(t * 9)) * 0.3 : 0;
+      const ph = on ? Math.sin(t * 9) : 0;
+      aimArm(r.armL, -shX, shY, -0.05, shY - 0.3 + Math.max(0, ph) * 0.03, 0.02);
+      aimArm(r.armR, shX, shY, 0.45, shY - 0.3 + Math.max(0, -ph) * 0.03, 0.02);
+      act = on ? 0.4 + Math.abs(ph) * 0.3 : 0;
     } else if (m.inst === 'keys'){
       r.inst.position.set(0, 0, 0.07);
       const k = r.keys.position.y + 0.08, ph = on ? Math.sin(t * 9) : 0;
-      aimArm(r.armL, -shX, shY, -0.35 + ph * 0.08, k + Math.abs(ph) * 0.04, 0.2);
-      aimArm(r.armR, shX, shY, 0.38, k, 0.2);   // left hand holds a chord, still
+      const ph2 = on ? Math.sin(t * 9 + 1.7) : 0;
+      aimArm(r.armL, -shX, shY, -0.24 + ph * 0.05, k + 0.04 + Math.max(0, ph) * 0.04, 0.5, false);
+      aimArm(r.armR, shX, shY, 0.24 + ph2 * 0.03, k + 0.04 + Math.max(0, ph2) * 0.03, 0.5, false);   // hands rest on the keys
       act = on ? 0.35 + Math.abs(ph) * 0.3 : 0;
     } else if (m.inst === 'drums'){
       const kit = r.kit;
@@ -624,17 +789,39 @@ function animateBand(t, dt, ev){
         c.scale.set(s.w * (1 + v * 0.06), s.h * (1 - v * 0.05), 1);
         if (k === 'crash' || k === 'hihat') c.rotation.z = (k === 'crash' ? -1 : 1) * v * 0.08;
       }
-      // sticks: arms go up between hits and down onto the target
-      const sn = kit.snare.position, hh = kit.hihat.position;
-      const up = 1 - Math.max(beat.snare, beat.hat * 0.7);
-      const lift = up * 0.35;
-      // drummer group is on the riser; kit is placed in world-ish local coords below
-      aimArm(r.armL, -shX, shY, -0.75, bodyY + 0.2 + lift * (1 - beat.snare), 0.12);
-      aimArm(r.armR, shX, shY, 0.75, bodyY + 0.2 + (1 - beat.hat) * 0.3, 0.12);
-      for (const [arm, st, sd] of [[r.armL, r.stickL, -1], [r.armR, r.stickR, 1]]){
-        const h = arm.userData.hand; if (!h) continue;
-        st.position.set(h[0], h[1] + 0.04, 0.14); st.rotation.z = h[2] + Math.PI - sd * 0.9;
+      // where a stick tip lands on each piece, as a fraction of its picture (x from the centre, y from the bottom):
+      // the drum heads near their top rim, the cymbals on the edge facing the drummer
+      const ip = r.inst.position;
+      const spot = (k, fx, fy) => { const c = kit[k], s = c.userData.size; return [ip.x + c.position.x + fx * s.w, ip.y + c.position.y + fy * s.h]; };
+      const SPOT = { hihat:spot('hihat', 0.43, 0.77), snare:spot('snare', 0.12, 0.84), tom2:spot('tom2', -0.08, 0.8), crash:spot('crash', -0.33, 0.8) };
+      const EV = { hihat:'hat', snare:'snare', tom2:'snare', crash:'crash' };
+      // viewer-left hand: hi-hat on the hats, snare on the backbeat; viewer-right hand: tom on the backbeat, crash on crashes.
+      // a hand moves to a piece when that piece is hit and stays there until the next hit
+      if (on){
+        if (beat.snare > 0.95) r.drumL = 'snare'; else if (beat.hat > 0.95 && beat.snare < 0.5) r.drumL = 'hihat';
+        if (beat.crash > 0.95) r.drumR = 'crash'; else if (beat.snare > 0.95) r.drumR = 'tom2';
+      }
+      r.drumL = r.drumL || 'hihat'; r.drumR = r.drumR || 'tom2';
+      const ease = Math.min(1, dt * 28);
+      for (const [arm, st, sd, key, tk] of [[r.armL, r.stickL, -1, r.drumL, 'tipL'], [r.armR, r.stickR, 1, r.drumR, 'tipR']]){
+        const T = SPOT[key]; r[tk] = r[tk] || T.slice();
+        r[tk][0] += (T[0] - r[tk][0]) * ease; r[tk][1] += (T[1] - r[tk][1]) * ease;   // quick swing to the new piece
+        const hv = on ? beat[EV[key]] : 0, lift = on ? 1 - hv : 0.5;                     // 0 right on the hit, 1 fully raised
+        // on the lift the stick swings up from the wrist: the tip rises a lot, the fist only a little
+        const tipX = r[tk][0] + sd * lift * 0.06, tipY = r[tk][1] + lift * 0.36;   // raised: the tip points up and a little out
+        // fist a little above the piece, elbow out by the side at about the fist's height,
+        // so the forearm points at the camera (short) like the reference; stick from the fist down to the tip
+        const reachOut = key === 'hihat' || key === 'crash' ? 0.5 : 0.35;   // cymbals sit further out: the fist follows
+        const hx = tipX * reachOut + sd * (shX + 0.2) * (1 - reachOut), hy = r[tk][1] + 0.13 + lift * 0.07;
+        const ex = sd * (shX + 0.15), ey = Math.max(shY - ARM.L1, hy - 0.05);
+        poseArm(arm, sd * shX, shY, ex, ey, hx, hy, 0.5);
+        const [ax, ay] = arm.userData.handXY;
+        const dx = tipX - ax, dy = tipY - ay, dl = Math.hypot(dx, dy) || 1, butt = 0.11;   // the butt sticks out behind the fist
+        st.position.set(ax - dx / dl * butt, ay - dy / dl * butt, 0.497);
+        st.rotation.z = Math.atan2(-dx, dy);
+        st.scale.y = Math.max(0.3, dl + butt);
         st.visible = BAND_ARMS;
+        arm.userData.hand.rotation.z = st.rotation.z;   // the fist turns with the stick, so the stick runs through it
       }
       act = on ? Math.max(beat.kick, beat.snare) : 0;
       if (r.exprT <= 0 && on){
@@ -665,9 +852,10 @@ function animateCrowd(t){
     p.c.rotation.y = Math.atan2(camera.position.x - p.x, camera.position.z - p.z);
     const H = p.c.userData.size.h, W = p.c.userData.size.w;
     if (p.arms) p.arms.forEach((a, i) => {
-      const sway = Math.sin(t * Math.PI * 2 * S.bpm / 60 / 2 + p.ph + i) * 0.35 * (0.3 + e);
-      a.g.position.set(p.x + a.sd * W * 0.3, -1 + H * 0.3 + jump, p.z + 0.03);
-      a.g.rotation.set(0, p.c.rotation.y, a.sd * 0.25 + sway);
+      // arms come up from the shoulder, behind the body, and always lean outward so they never cross the head
+      const sway = (0.5 + 0.5 * Math.sin(t * Math.PI * 2 * S.bpm / 60 / 2 + p.ph + i)) * 0.3 * (0.3 + e);
+      a.g.position.set(p.x + a.sd * W * 0.34, -1 + H * 0.4 + jump, p.z - 0.02);
+      a.g.rotation.set(0, p.c.rotation.y, -a.sd * (0.22 + sway));
       a.hand = [a.g.position.x - Math.sin(a.g.rotation.z) * a.len, a.g.position.y + Math.cos(a.g.rotation.z) * a.len];
     });
     if (p.prop){
@@ -913,12 +1101,14 @@ function projectState(){
     crowd:{ preset:S.crowdPreset, density:S.density, energy:S.energy, props:S.props },
     fx:S.fx, palette:S.palette,
     camera:{ mode:S.camMode, shot:S.shot, target:S.target, trans:S.trans, shake:S.shake },
+    pose:POSE,
   };
 }
 function setVal(id, v){ const el = document.getElementById(id); el.value = v; el.dispatchEvent(new Event(el.type === 'range' ? 'input' : 'change')); }
 let applyingProject = false;
 async function applyProject(p){
   applyingProject = true;
+  if (p.pose){ for (const k in POSE) delete POSE[k]; Object.assign(POSE, JSON.parse(JSON.stringify(p.pose))); }
   S.project = p.name || S.project; document.querySelector('.proj b').textContent = S.project;
   document.querySelector(`#modeSeg [data-mode="${p.mode || 'auto'}"]`).click();
   document.querySelector(`#aspectSeg [data-aspect="${p.aspect || '16:9'}"]`).click();

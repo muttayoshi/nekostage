@@ -108,7 +108,7 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "nekostage"
-version = "0.5.0"
+version = "0.5.6"
 dependencies = [
  "rustfft",
  "serde",

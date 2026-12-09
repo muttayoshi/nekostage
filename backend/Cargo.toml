@@ -1,6 +1,6 @@
 [package]
 name = "nekostage"
-version = "0.5.0"
+version = "0.5.6"
 edition = "2021"
 description = "NEKOSTAGE: cartoon band visualizer engine (local server + audio analysis + ffmpeg export)"
 

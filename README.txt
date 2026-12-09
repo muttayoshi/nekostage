@@ -1,4 +1,4 @@
-﻿NEKOSTAGE 0.5 - visualizer band kartun
+﻿NEKOSTAGE 0.5.6 - visualizer band kartun
 by nekonotpoi
 
 APA INI
@@ -14,6 +14,24 @@ ISI FOLDER
   media\         lagu yang kamu masukkan (dibuat otomatis)
   projects\      project yang disimpan (dibuat otomatis)
   exports\       hasil video (dibuat otomatis)
+
+BARU DI 0.5.6
+  - KAI & MIRA: tangan petik di atas pickup dan mengayun melintasi senar; tangan fret pindah posisi
+    di neck mengikuti beat (jari di fretboard, telapak di bawah neck, lengan di belakang gitar).
+  - RIKU: tangan baru (lengan mulus, kepalan menggenggam stik, bahu keluar dari lubang kaos);
+    mukul hi-hat / snare / tom / crash sesuai ketukan, stik naik saat diangkat.
+  - NEKO: satu tangan pegang stand dengan lengan serong, tangan lain santai / terangkat saat vokal keras;
+    pose berganti halus.
+  - Kamera orbit mengayun di depan panggung (tidak lewat belakang backdrop lagi).
+  - Panel Edit pose tidak lagi menutupi panggung; muncul hanya dari tombolnya.
+
+BARU DI 0.55
+  - Tangan band: lengan kartun dengan lengan baju sesuai outfit, kepalan saat pegang stik / stand.
+  - RIKU mukul tom dengan stik, siku keluar ke samping.
+  - Mic dan stand mic NEKO 3D, tangannya pegang tiang stand.
+  - Tangan crowd keluar dari bahu (tidak melayang lagi).
+  - Kamera low angle di depan monitor panggung.
+  - Edit pose tangan: tombol 'Edit pose tangan' di panel kiri, seret titik oranye (siku) dan biru (tangan).
 
 PERTAMA KALI (cukup sekali)
   1. Install Rust: buka https://rustup.rs , download rustup-init.exe, jalankan, pilih opsi 1.
