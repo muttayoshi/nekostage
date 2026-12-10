@@ -37,6 +37,18 @@ Grab `NEKOSTAGE-windows.zip` from the [Releases](../../releases) page, extract i
 2. Run `BUILD.bat`. It produces `nekostage.exe` next to it.
 3. Put `ffmpeg.exe` next to `nekostage.exe` (or have it on PATH) for video export.
 
+### macOS app
+
+`desktop/` wraps the same engine in a native window (Tauri 2). It needs Rust, Node and Homebrew ffmpeg:
+
+```sh
+brew install ffmpeg
+cd desktop
+npx @tauri-apps/cli@2 build
+```
+
+This makes `desktop/target/release/bundle/macos/NEKOSTAGE.app` and a `.dmg`. The app keeps projects, media and imported pictures in `~/Library/Application Support/io.github.muttayoshi.nekostage`, and writes videos to `~/Movies/NEKOSTAGE`. The build is not signed, so the first time you open it, right-click it and choose Open.
+
 Every push to `main` also builds on GitHub Actions. It also publishes a release zip named after the version in `backend/Cargo.toml`.
 
 ## Contributing

@@ -1058,11 +1058,28 @@ async function loadTrack(slot, file, label){
     autoDetect(true);
   } catch (e){ console.error(e); label.textContent = 'Gagal: ' + e.message; }
 }
+// alert/confirm/prompt show nothing in the macOS app window, so use our own modal.
+// ask(msg) -> true/false like confirm; ask(msg, text) -> string or null like prompt; say(msg) like alert
+function ask(msg, def, okOnly){
+  const el = id => document.getElementById(id);
+  const m = el('askModal'), inp = el('askInput'), no = el('askNo'), yes = el('askYes');
+  el('askMsg').textContent = msg;
+  inp.hidden = def === undefined; inp.value = def ?? '';
+  no.hidden = !!okOnly;
+  m.hidden = false; (inp.hidden ? yes : inp).focus();
+  return new Promise(done => {
+    const end = ok => { m.hidden = true; yes.onclick = no.onclick = inp.onkeydown = null; done(def === undefined ? ok : ok ? inp.value : null); };
+    yes.onclick = () => end(true); no.onclick = () => end(false);
+    inp.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') end(true); if (e.key === 'Escape') end(false); };
+  });
+}
+const say = msg => ask(msg, undefined, true);
+
 // analyse again (e.g. after opening a project) and rebuild the whole timeline from the audio
 async function autoDetect(quiet){
   const slots = activeSlots().filter(k => TR[k]);
-  if (!slots.length){ if (!quiet) alert(S.mode === 'auto' ? 'Masukkan lagu dulu lewat "Pilih file…".' : 'Masukkan minimal satu stem dulu.'); return; }
-  if (!quiet && !confirm('Deteksi ulang akan mengganti semua isi timeline (ketukan, bagian main, kamera, efek). Lanjut?')) return;
+  if (!slots.length){ if (!quiet) say(S.mode === 'auto' ? 'Masukkan lagu dulu lewat "Pilih file…".' : 'Masukkan minimal satu stem dulu.'); return; }
+  if (!quiet && !await ask('Deteksi ulang akan mengganti semua isi timeline (ketukan, bagian main, kamera, efek). Lanjut?')) return;
   for (const k of slots) if (!TR[k].an){
     const buf = await (await fetch(TR[k].url)).arrayBuffer();
     TR[k].an = await Analyzer.analyze(await Analyzer.decode(buf));
@@ -1142,17 +1159,17 @@ async function applyProject(p){
   seek(0); if (typeof tlFit === 'function') tlFit();
 }
 document.getElementById('btnSave').onclick = async () => {
-  if (!S.server) return alert('Simpan project butuh nekostage.exe yang lagi jalan.');
-  const n = prompt('Nama project:', S.project); if (!n) return;
+  if (!S.server) return say('Simpan project butuh nekostage.exe yang lagi jalan.');
+  const n = await ask('Nama project:', S.project); if (!n) return;
   S.project = n; document.querySelector('.proj b').textContent = n;
   try { await api('project/save?name=' + encodeURIComponent(n), { method:'POST', body:JSON.stringify(projectState(), null, 1) }); }
-  catch (e){ alert('Gagal simpan: ' + e.message); }
+  catch (e){ say('Gagal simpan: ' + e.message); }
 };
 document.getElementById('btnOpen').onclick = async () => {
-  if (!S.server) return alert('Buka project butuh nekostage.exe yang lagi jalan.');
-  const list = await api('project/list'); if (!list.length) return alert('Belum ada project tersimpan.');
-  const n = prompt('Buka project:\n' + list.join('\n'), list[list.length - 1]); if (!n) return;
-  try { await applyProject(await api('project/load?name=' + encodeURIComponent(n))); } catch (e){ alert('Gagal buka: ' + e.message); }
+  if (!S.server) return say('Buka project butuh nekostage.exe yang lagi jalan.');
+  const list = await api('project/list'); if (!list.length) return say('Belum ada project tersimpan.');
+  const n = await ask('Buka project:\n' + list.join('\n'), list[list.length - 1]); if (!n) return;
+  try { await applyProject(await api('project/load?name=' + encodeURIComponent(n))); } catch (e){ say('Gagal buka: ' + e.message); }
 };
 
 // ---------------------------------------------------------------- export

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "NEKOSTAGE",
+  "mainBinaryName": "NEKOSTAGE",
+  "identifier": "io.github.muttayoshi.nekostage",
+  "build": {
+    "frontendDist": "dist"
+  },
+  "app": {
+    "windows": []
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app", "dmg"],
+    "category": "public.app-category.video",
+    "copyright": "MIT, nekonotpoi",
+    "resources": { "../web/": "web/" },
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns"],
+    "macOS": { "minimumSystemVersion": "11.0" }
+  }
+}

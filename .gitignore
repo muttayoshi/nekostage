@@ -7,3 +7,5 @@ ffmpeg.exe
 web/assets/custom/
 __pycache__/
 *.pyc
+desktop/target/
+desktop/gen/
